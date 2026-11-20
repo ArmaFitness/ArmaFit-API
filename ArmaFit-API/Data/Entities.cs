@@ -3,7 +3,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ArmaFit_API.Data;
 
-public enum UserRole { Trainer, Athlete }
+public enum UserRole { Trainer, Athlete, Admin }
 
 public enum BiologicalSex { Male, Female, Other }
 

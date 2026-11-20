@@ -18,6 +18,8 @@ dotnet run --project ArmaFit-API
 
 On first run the app creates the `armafit` database, its tables and sample data. It does **not** update an existing database: after changing the entities, either drop the database or apply the change by hand.
 
+A database created before the admin role existed needs `ALTER TYPE user_role ADD VALUE 'admin';` once. The admin user is then seeded on the next start.
+
 ### Sample users
 
 All seeded users have the password `Password123!`.
@@ -26,6 +28,7 @@ All seeded users have the password `Password123!`.
 |---|---|
 | `tomas@armafit.lt`, `rasa@armafit.lt` | trainer |
 | `jonas@armafit.lt`, `egle@armafit.lt`, `lukas@armafit.lt`, `greta@armafit.lt` | athlete |
+| `admin@armafit.lt` | admin |
 
 ### Configuration
 
@@ -40,7 +43,7 @@ Every endpoint needs a logged-in user, except `auth/*` and the OpenAPI document.
 
 | Endpoint | Body | Result |
 |---|---|---|
-| `POST /api/auth/register` | `email`, `password`, `fullName`, `role` (`athlete` or `trainer`), optional profile fields | `201` with the user |
+| `POST /api/auth/register` | `email`, `password`, `fullName`, `role` (`athlete` or `trainer`; `admin` is rejected), optional profile fields | `201` with the user |
 | `POST /api/auth/login` | `email`, `password` | `accessToken`, `refreshToken`, `user` |
 | `POST /api/auth/refresh` | `refreshToken` | a new `accessToken` and `refreshToken` |
 | `POST /api/auth/logout` | `refreshToken` | `204`; both tokens of that login stop working |
@@ -53,7 +56,7 @@ Authorization: Bearer <accessToken>
 
 How the tokens work:
 
-- **Access token**: a JWT valid for 15 minutes. Its claims are `sub` (user id), `role` (`Athlete` or `Trainer`) and `sid` (session id).
+- **Access token**: a JWT valid for 15 minutes. Its claims are `sub` (user id), `role` (`Athlete`, `Trainer` or `Admin`) and `sid` (session id).
 - **Refresh token**: a random string valid for 7 days. Each one works once: refreshing returns a new one and the old one is rejected. Only its hash is stored.
 - **Sessions**: each login is a row in `sessions`. Every request checks that the token's session is still valid, so logging out invalidates the access token immediately rather than when it expires. Logging out on one device does not affect other logins.
 
@@ -72,7 +75,8 @@ curl -s http://localhost:5087/api/plans -H "Authorization: Bearer $ACCESS_TOKEN"
 
 | Endpoint | Who |
 |---|---|
-| `GET /api/exercises` | any logged-in user |
+| `GET /api/exercises`, `GET /api/exercises/{id}` | any logged-in user |
+| `POST`, `PUT /api/exercises/{id}`, `DELETE /api/exercises/{id}` | admins only; an exercise used in a workout or log cannot be deleted (`409`) |
 | `GET /api/plans` | returns only plans the caller can access; filters: `athleteId`, `createdBy` |
 | `POST /api/plans` | an athlete for themselves, a trainer for an active athlete |
 | `GET`, `PUT`, `DELETE /api/plans/{id}` | access rule |
@@ -83,6 +87,10 @@ curl -s http://localhost:5087/api/plans -H "Authorization: Bearer $ACCESS_TOKEN"
 | `GET /api/workout-logs` | returns only logs the caller can access; filters: `athleteId`, `workoutId` |
 | `POST /api/workout-logs` | athletes only, for a workout in one of their own plans |
 | `GET /api/athletes/{athleteId}/progress` | access rule |
+| `GET /api/users` | admins only |
+| `PATCH /api/users/{id}` with `{"isActive": false}` | admins only, not on themselves; blocking logs the user out everywhere at once |
+
+Admins manage the exercise catalog and the user accounts. They get no access to athletes' plans, logs or progress.
 
 The caller's identity always comes from the token. Requests never carry the acting user's id in the body.
 

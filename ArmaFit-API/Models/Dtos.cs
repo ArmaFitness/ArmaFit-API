@@ -10,7 +10,7 @@ public record RegisterRequest(
     [Required, EmailAddress, MaxLength(255)] string Email,
     [Required, MinLength(6)] string Password,
     [Required, MaxLength(100)] string FullName,
-    UserRole Role = UserRole.Athlete,
+    [AllowedValues(UserRole.Athlete, UserRole.Trainer, ErrorMessage = "Role must be athlete or trainer.")] UserRole Role = UserRole.Athlete,
     DateOnly? DateOfBirth = null,
     BiologicalSex? Sex = null,
     [Range(50, 250)] decimal? HeightCm = null,
@@ -26,12 +26,15 @@ public record RefreshRequest([Required] string RefreshToken);
 public record AuthResponse(string AccessToken, string RefreshToken, UserDto User);
 
 public record UserDto(
-    int Id, string Email, string FullName, UserRole Role,
+    int Id, string Email, string FullName, UserRole Role, bool IsActive,
     DateOnly? DateOfBirth, BiologicalSex? Sex, decimal? HeightCm, ActivityLevel? ActivityLevel, DateTime CreatedAt)
 {
     public static UserDto From(User u) =>
-        new(u.Id, u.Email, u.FullName, u.Role, u.DateOfBirth, u.Sex, u.HeightCm, u.ActivityLevel, u.CreatedAt);
+        new(u.Id, u.Email, u.FullName, u.Role, u.IsActive, u.DateOfBirth, u.Sex, u.HeightCm, u.ActivityLevel, u.CreatedAt);
 }
+
+/// <param name="IsActive">false blocks the user: their tokens stop working and they cannot log in.</param>
+public record UserStatusRequest([Required] bool? IsActive);
 
 // ---------- Invitations ----------
 
@@ -50,7 +53,12 @@ public record InvitationDto(
 
 // ---------- Exercises ----------
 
-public record ExerciseDto(int Id, string Name, string? Description);
+public record ExerciseRequest([Required, MaxLength(100)] string Name, [MaxLength(1000)] string? Description);
+
+public record ExerciseDto(int Id, string Name, string? Description)
+{
+    public static ExerciseDto From(Exercise e) => new(e.Id, e.Name, e.Description);
+}
 
 // ---------- Plans ----------
 

@@ -8,10 +8,18 @@ public static class SeedData
 
     public static void Seed(AppDbContext db)
     {
-        if (db.Users.Any()) return;
+        var hash = new PasswordHasher<User>().HashPassword(null!, DefaultPassword);
+
+        // Seeded apart from the sample data, so a database created before the admin role existed gets one too.
+        if (!db.Users.Any(u => u.Role == UserRole.Admin))
+        {
+            db.Users.Add(new User { Email = "admin@armafit.lt", PasswordHash = hash, FullName = "ArmaFit Admin", Role = UserRole.Admin, ActivityLevel = null });
+            db.SaveChanges();
+        }
+
+        if (db.Users.Any(u => u.Role != UserRole.Admin)) return;
 
         var now = DateTime.UtcNow;
-        var hash = new PasswordHasher<User>().HashPassword(null!, DefaultPassword);
 
         User NewUser(string email, string name, UserRole role, BiologicalSex sex, DateOnly born, decimal height, ActivityLevel level) =>
             new() { Email = email, PasswordHash = hash, FullName = name, Role = role, Sex = sex, DateOfBirth = born, HeightCm = height, ActivityLevel = level, CreatedAt = now.AddDays(-90) };

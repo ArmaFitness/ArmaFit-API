@@ -9,6 +9,7 @@
 Enum user_role {
   athlete
   trainer
+  admin
 }
 
 Enum biological_sex {

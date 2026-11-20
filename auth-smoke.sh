@@ -119,6 +119,39 @@ req GET /api/athletes/$A_ID/progress "$T";  expect 200 "trainer reads athlete's 
 req GET /api/athletes/$A_ID/progress "$T2"; expect 403 "unlinked trainer reads progress"
 req GET /api/athletes/$A_ID/progress "$B";  expect 403 "other athlete reads progress"
 
+echo "--- admin"
+req POST /api/auth/register "" "{\"email\":\"authtest-$RUN-adm@example.test\",\"password\":\"Secret123!\",\"fullName\":\"x\",\"role\":\"admin\"}"
+expect 400 "nobody can register as admin"
+req POST /api/auth/login "" '{"email":"admin@armafit.lt","password":"Password123!"}'; expect 200 "seeded admin logs in"
+ADM=$(echo "$body" | jq -r .accessToken); ADM_ID=$(echo "$body" | jq -r .user.id)
+EX='{"name":"authtest-'$RUN' Curl","description":"x"}'
+req POST /api/exercises "$A" "$EX";        expect 403 "athlete cannot add an exercise"
+req POST /api/exercises "$T" "$EX";        expect 403 "trainer cannot add an exercise"
+req POST /api/exercises "$ADM" "$EX";      expect 201 "admin adds an exercise"
+NEW_EX=$(echo "$body" | jq -r .id)
+req PUT /api/exercises/$NEW_EX "$T" "$EX"; expect 403 "trainer cannot edit an exercise"
+req PUT /api/exercises/$NEW_EX "$ADM" '{"name":"authtest-'$RUN' Hammer Curl"}'; expect 200 "admin edits an exercise"
+req GET /api/exercises/$NEW_EX "$A";       expect 200 "athlete reads the new exercise"
+check "edit was saved" [ "$(echo "$body" | jq -r .name)" = "authtest-$RUN Hammer Curl" ]
+req DELETE /api/exercises/$NEW_EX "$A";    expect 403 "athlete cannot delete an exercise"
+req DELETE /api/exercises/$EX_ID "$ADM";   expect 409 "admin cannot delete an exercise that is in use"
+req DELETE /api/exercises/$NEW_EX "$ADM";  expect 204 "admin deletes an unused exercise"
+req GET /api/exercises/$NEW_EX "$A";       expect 404 "deleted exercise is gone"
+req GET /api/plans/$PLAN "$ADM";           expect 403 "admin gets no access to athletes' plans"
+req GET /api/users "$T";                   expect 403 "trainer cannot list users"
+req GET /api/users "$ADM";                 expect 200 "admin lists users"
+req PATCH /api/users/$A_ID "$T" '{"isActive":false}'; expect 403 "trainer cannot block users"
+req PATCH /api/users/$ADM_ID "$ADM" '{"isActive":false}'; expect 422 "admin cannot block themselves"
+req PATCH /api/users/$B_ID "$ADM" '{}';    expect 400 "isActive is required"
+req PATCH /api/users/$B_ID "$ADM" '{"isActive":false}'; expect 200 "admin blocks B"
+check "response shows B blocked" [ "$(echo "$body" | jq -r .isActive)" = "false" ]
+req GET /api/plans "$B";                   expect 401 "blocked user's token stops working at once"
+login b;                                   expect 401 "blocked user cannot log in"
+req PATCH /api/users/$B_ID "$ADM" '{"isActive":true}'; expect 200 "admin unblocks B"
+req GET /api/plans "$B";                   expect 401 "token from before the block stays dead"
+login b;                                   expect 200 "unblocked user logs in again"
+B=$access
+
 echo "--- refresh and logout"
 req POST /api/auth/refresh "" "{\"refreshToken\":\"$A_REFRESH\"}";      expect 200 "refresh"
 A2=$(echo "$body" | jq -r .accessToken); A2_REFRESH=$(echo "$body" | jq -r .refreshToken)
@@ -138,6 +171,7 @@ req GET /api/plans "$B";                  expect 401 "deactivated user's token i
 
 echo "--- cleanup"
 $PSQL -c "delete from users where email like 'authtest-$RUN-%@example.test'"
+$PSQL -c "delete from exercises where name like 'authtest-$RUN %'" >/dev/null
 rm -f $OUT
 [ $fail = 0 ] && echo "ALL PASSED" || echo "SOME CHECKS FAILED"
 exit $fail
