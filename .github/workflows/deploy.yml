@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 env:
-  APP_NAME: <your-app-service-name>
+  APP_NAME: armafit
 
 jobs:
   deploy:
