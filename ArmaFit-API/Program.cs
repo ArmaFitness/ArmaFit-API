@@ -111,9 +111,14 @@ app.UseSwaggerUI(o => o.SwaggerEndpoint("/openapi/v1.json", "ArmaFit API"));
 
 app.UseHttpsRedirection();
 
+// Serves the Blazor frontend (copied into wwwroot at publish time).
+app.UseDefaultFiles();
+app.UseStaticFiles();
+
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
+app.MapFallbackToFile("index.html").AllowAnonymous(); // SPA routes; anonymous because of the fallback auth policy
 
 app.Run();
