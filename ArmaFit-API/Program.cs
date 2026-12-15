@@ -6,6 +6,7 @@ using ArmaFit_API.Controllers;
 using ArmaFit_API.Data;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi;
@@ -113,7 +114,9 @@ app.UseHttpsRedirection();
 
 // Serves the Blazor frontend (copied into wwwroot at publish time).
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// Blazor's ICU data files (.dat) have no default content type, so StaticFiles would skip them and the frontend would not start.
+var contentTypes = new FileExtensionContentTypeProvider { Mappings = { [".dat"] = "application/octet-stream" } };
+app.UseStaticFiles(new StaticFileOptions { ContentTypeProvider = contentTypes });
 
 app.UseAuthentication();
 app.UseAuthorization();
