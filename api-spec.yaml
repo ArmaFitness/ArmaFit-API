@@ -1,0 +1,2701 @@
+openapi: 3.0.3
+info:
+  title: ArmaFit API
+  version: 1.0.0
+  description: |-
+    REST API of ArmaFit: athletes follow workout plans, log their sets and track progress; trainers manage the plans of athletes who accepted their invitation.
+
+    **Authentication.** Every endpoint except `/api/auth/*` needs `Authorization: Bearer <accessToken>`. A missing or expired token gives `401`.
+
+    **Access rule.** An athlete's data (plans, workouts, logs, progress) is available to that athlete and to trainers with an *active* invitation; anyone else gets `403`.
+
+    **Errors** are RFC 7807 problem details (`application/problem+json`). JSON enums are snake_case (e.g. `lightly_active`). Lists of plans, invitations and logs are paged and carry `_links`.
+servers:
+- url: http://localhost:5087
+  description: Local development
+tags:
+- name: Auth
+- name: Exercises
+- name: Invitations
+- name: Plans
+- name: Workouts
+- name: Workout exercises
+- name: Workout logs
+- name: Progress
+security:
+- Bearer: []
+paths:
+  /api/auth/register:
+    post:
+      tags:
+      - Auth
+      operationId: register
+      summary: Register a new user
+      description: Creates an athlete or trainer account. The email is stored lower-cased and must be unique. `dateOfBirth`, `sex`, `heightCm`
+        and `activityLevel` are optional (`activityLevel` defaults to `moderately_active`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+            example:
+              email: jonas@armafit.lt
+              password: Password123!
+              fullName: Jonas Jonaitis
+              role: athlete
+              dateOfBirth: '1998-04-12'
+              sex: male
+              heightCm: 182
+              activityLevel: moderately_active
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              example:
+                id: 2
+                email: jonas@armafit.lt
+                fullName: Jonas Jonaitis
+                role: athlete
+                dateOfBirth: '1998-04-12'
+                sex: male
+                heightCm: 182
+                activityLevel: moderately_active
+                createdAt: '2026-09-01T08:00:00Z'
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  Password:
+                  - The field Password must be a string or array type with a minimum length of '6'.
+                  Email:
+                  - The Email field is not a valid e-mail address.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '409':
+          description: An account with this email already exists
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.10
+                title: Conflict
+                status: 409
+                detail: Email 'jonas@armafit.lt' is already registered.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+      security: []
+  /api/auth/login:
+    post:
+      tags:
+      - Auth
+      operationId: login
+      summary: Log in
+      description: Opens a session. Returns a JWT access token (valid 15 minutes) and a single-use refresh token (valid 7 days). Blocked users
+        cannot log in.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: jonas@armafit.lt
+              password: Password123!
+      responses:
+        '200':
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIyIiwicm9sZSI6IkF0aGxldGUiLCJzaWQiOiI3In0.Zm9yLWRlbW8tb25seQ
+                refreshToken: q3Jb1p0m8s9YV2wK4n5xTt6uR7eZ0aHc1dLpO8iNfXk=
+                user:
+                  id: 2
+                  email: jonas@armafit.lt
+                  fullName: Jonas Jonaitis
+                  role: athlete
+                  dateOfBirth: '1998-04-12'
+                  sex: male
+                  heightCm: 182
+                  activityLevel: moderately_active
+                  createdAt: '2026-09-01T08:00:00Z'
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  Password:
+                  - The Password field is required.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '401':
+          description: Unknown email, wrong password or inactive user
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+                detail: Invalid email or password.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+      security: []
+  /api/auth/refresh:
+    post:
+      tags:
+      - Auth
+      operationId: refresh
+      summary: Refresh the tokens
+      description: Exchanges a refresh token for a new access token and a new refresh token. The old refresh token stops working.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+            example:
+              refreshToken: q3Jb1p0m8s9YV2wK4n5xTt6uR7eZ0aHc1dLpO8iNfXk=
+      responses:
+        '200':
+          description: New token pair
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+              example:
+                accessToken: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIyIiwicm9sZSI6IkF0aGxldGUiLCJzaWQiOiI3In0.Zm9yLWRlbW8tb25seQ
+                refreshToken: q3Jb1p0m8s9YV2wK4n5xTt6uR7eZ0aHc1dLpO8iNfXk=
+                user:
+                  id: 2
+                  email: jonas@armafit.lt
+                  fullName: Jonas Jonaitis
+                  role: athlete
+                  dateOfBirth: '1998-04-12'
+                  sex: male
+                  heightCm: 182
+                  activityLevel: moderately_active
+                  createdAt: '2026-09-01T08:00:00Z'
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  RefreshToken:
+                  - The RefreshToken field is required.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '401':
+          description: The refresh token is unknown, already used, expired or its session was revoked
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+                detail: Invalid or expired refresh token.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+      security: []
+  /api/auth/logout:
+    post:
+      tags:
+      - Auth
+      operationId: logout
+      summary: Log out
+      description: 'Revokes the session: both its access token and refresh token stop working immediately. Succeeds even if the refresh token
+        is unknown.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshRequest'
+            example:
+              refreshToken: q3Jb1p0m8s9YV2wK4n5xTt6uR7eZ0aHc1dLpO8iNfXk=
+      responses:
+        '204':
+          description: Session revoked, no body
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  RefreshToken:
+                  - The RefreshToken field is required.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+      security: []
+  /api/exercises:
+    get:
+      tags:
+      - Exercises
+      operationId: listExercises
+      summary: List the exercise catalog
+      description: Returns exercises ordered by name. Use an `id` as `exerciseId` when adding an exercise to a workout. The response is a plain
+        array (not wrapped in a page object).
+      parameters:
+      - name: page
+        in: query
+        required: false
+        description: Page number, starting at 1.
+        schema:
+          type: integer
+          default: 1
+          minimum: 1
+      - name: pageSize
+        in: query
+        required: false
+        description: Items per page (clamped to 1–100).
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: A page of exercises
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Exercise'
+              example:
+              - id: 3
+                name: Bench press
+                description: Barbell press lying on a flat bench.
+              - id: 7
+                name: Squat
+                description: Barbell squat.
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+  /api/invitations:
+    get:
+      tags:
+      - Invitations
+      operationId: listInvitations
+      summary: List your invitations
+      description: Returns only invitations where the caller is the trainer or the athlete, newest first. A trainer uses `status=active` to list
+        their athletes.
+      parameters:
+      - name: trainerId
+        in: query
+        required: false
+        description: Only invitations to this trainer.
+        schema:
+          type: integer
+      - name: athleteId
+        in: query
+        required: false
+        description: Only invitations from this athlete.
+        schema:
+          type: integer
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/InvitationStatus'
+      - name: page
+        in: query
+        required: false
+        description: Page number, starting at 1.
+        schema:
+          type: integer
+          default: 1
+          minimum: 1
+      - name: pageSize
+        in: query
+        required: false
+        description: Items per page (clamped to 1–100).
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: A page of invitations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedInvitations'
+              example:
+                items:
+                - id: 4
+                  trainerId: 1
+                  trainerName: Tomas Tomaitis
+                  athleteId: 2
+                  athleteName: Jonas Jonaitis
+                  status: pending
+                  invitedAt: '2026-12-14T10:00:00Z'
+                  respondedAt: null
+                  _links:
+                    athlete-plans:
+                      href: /api/plans?athleteId=2
+                      method: GET
+                    accept:
+                      href: /api/invitations/4/accept
+                      method: POST
+                - id: 3
+                  trainerId: 1
+                  trainerName: Tomas Tomaitis
+                  athleteId: 2
+                  athleteName: Jonas Jonaitis
+                  status: active
+                  invitedAt: '2026-12-14T10:00:00Z'
+                  respondedAt: '2026-12-10T12:00:00Z'
+                  _links:
+                    athlete-plans:
+                      href: /api/plans?athleteId=2
+                      method: GET
+                page: 1
+                pageSize: 20
+                totalCount: 2
+                totalPages: 1
+                _links:
+                  self:
+                    href: /api/invitations?page=1&status=pending
+                    method: GET
+                  first:
+                    href: /api/invitations?page=1&status=pending
+                    method: GET
+                  last:
+                    href: /api/invitations?page=1&status=pending
+                    method: GET
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+    post:
+      tags:
+      - Invitations
+      operationId: createInvitation
+      summary: Invite a trainer (athlete only)
+      description: An athlete invites a trainer by email. A declined or ended invitation to the same trainer is re-opened as pending.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvitationCreateRequest'
+            example:
+              trainerEmail: tomas@armafit.lt
+      responses:
+        '201':
+          description: Invitation created (status `pending`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+              example:
+                id: 4
+                trainerId: 1
+                trainerName: Tomas Tomaitis
+                athleteId: 2
+                athleteName: Jonas Jonaitis
+                status: pending
+                invitedAt: '2026-12-14T10:00:00Z'
+                respondedAt: null
+                _links:
+                  athlete-plans:
+                    href: /api/plans?athleteId=2
+                    method: GET
+                  accept:
+                    href: /api/invitations/4/accept
+                    method: POST
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  TrainerEmail:
+                  - The TrainerEmail field is not a valid e-mail address.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller is not an athlete (role check, empty body)
+        '409':
+          description: An invitation to this trainer is already pending or active
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.10
+                title: Conflict
+                status: 409
+                detail: An invitation to this trainer is already pending or active.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '422':
+          description: No trainer has this email
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.21
+                title: Unprocessable Entity
+                status: 422
+                detail: Trainer 'nobody@armafit.lt' does not exist.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+  /api/invitations/{id}/accept:
+    post:
+      tags:
+      - Invitations
+      operationId: acceptInvitation
+      summary: Accept an invitation (trainer only)
+      description: The invited trainer accepts a pending invitation. The athlete's plans, logs and progress then become accessible to the trainer.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Invitation id.
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Invitation is now `active`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Invitation'
+              example:
+                id: 4
+                trainerId: 1
+                trainerName: Tomas Tomaitis
+                athleteId: 2
+                athleteName: Jonas Jonaitis
+                status: active
+                invitedAt: '2026-12-14T10:00:00Z'
+                respondedAt: '2026-12-15T09:00:00Z'
+                _links:
+                  athlete-plans:
+                    href: /api/plans?athleteId=2
+                    method: GET
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller is not a trainer, or the invitation belongs to another trainer
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: This invitation was sent to another trainer.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: Not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Invitation 99 not found.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '409':
+          description: The invitation is not pending
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.10
+                title: Conflict
+                status: 409
+                detail: Only pending invitations can be accepted.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+  /api/plans:
+    get:
+      tags:
+      - Plans
+      operationId: listPlans
+      summary: List workout plans
+      description: 'Returns plans of athletes the caller can access: the caller''s own and, for a trainer, those of active athletes. Ordered by
+        id.'
+      parameters:
+      - name: athleteId
+        in: query
+        required: false
+        description: Only plans of this athlete.
+        schema:
+          type: integer
+      - name: createdBy
+        in: query
+        required: false
+        description: Only plans created by this user.
+        schema:
+          type: integer
+      - name: page
+        in: query
+        required: false
+        description: Page number, starting at 1.
+        schema:
+          type: integer
+          default: 1
+          minimum: 1
+      - name: pageSize
+        in: query
+        required: false
+        description: Items per page (clamped to 1–100).
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: A page of plans
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedPlans'
+              example:
+                items:
+                - id: 1
+                  name: Push/Pull split
+                  description: Four weeks, three sessions a week.
+                  createdBy: 2
+                  athleteId: 2
+                  createdAt: '2026-09-02T09:30:00Z'
+                  updatedAt: '2026-09-02T09:30:00Z'
+                  _links:
+                    self:
+                      href: /api/plans/1
+                      method: GET
+                    update:
+                      href: /api/plans/1
+                      method: PUT
+                    delete:
+                      href: /api/plans/1
+                      method: DELETE
+                    workouts:
+                      href: /api/plans/1/workouts
+                      method: GET
+                    progress:
+                      href: /api/athletes/2/progress
+                      method: GET
+                page: 1
+                pageSize: 20
+                totalCount: 1
+                totalPages: 1
+                _links:
+                  self:
+                    href: /api/plans?page=1&athleteId=2
+                    method: GET
+                  first:
+                    href: /api/plans?page=1&athleteId=2
+                    method: GET
+                  last:
+                    href: /api/plans?page=1&athleteId=2
+                    method: GET
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+    post:
+      tags:
+      - Plans
+      operationId: createPlan
+      summary: Create a plan
+      description: An athlete creates a plan for themselves; a trainer for one of their active athletes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanCreateRequest'
+            example:
+              name: Push/Pull split
+              description: Four weeks, three sessions a week.
+              athleteId: 2
+      responses:
+        '201':
+          description: Plan created. The `Location` header points to the new plan.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+              example:
+                id: 1
+                name: Push/Pull split
+                description: Four weeks, three sessions a week.
+                createdBy: 2
+                athleteId: 2
+                createdAt: '2026-09-02T09:30:00Z'
+                updatedAt: '2026-09-02T09:30:00Z'
+                _links:
+                  self:
+                    href: /api/plans/1
+                    method: GET
+                  update:
+                    href: /api/plans/1
+                    method: PUT
+                  delete:
+                    href: /api/plans/1
+                    method: DELETE
+                  workouts:
+                    href: /api/plans/1/workouts
+                    method: GET
+                  progress:
+                    href: /api/athletes/2/progress
+                    method: GET
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  Name:
+                  - The Name field is required.
+                  AthleteId:
+                  - The field AthleteId must be between 1 and 2147483647.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You can only create plans for yourself or for your active athletes.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '422':
+          description: The athleteId is not an existing athlete
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.21
+                title: Unprocessable Entity
+                status: 422
+                detail: Athlete 99 does not exist.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+  /api/plans/{id}:
+    get:
+      tags:
+      - Plans
+      operationId: getPlan
+      summary: Get a plan
+      description: Returns one plan the caller can access.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Plan id.
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: The plan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+              example:
+                id: 1
+                name: Push/Pull split
+                description: Four weeks, three sessions a week.
+                createdBy: 2
+                athleteId: 2
+                createdAt: '2026-09-02T09:30:00Z'
+                updatedAt: '2026-09-02T09:30:00Z'
+                _links:
+                  self:
+                    href: /api/plans/1
+                    method: GET
+                  update:
+                    href: /api/plans/1
+                    method: PUT
+                  delete:
+                    href: /api/plans/1
+                    method: DELETE
+                  workouts:
+                    href: /api/plans/1/workouts
+                    method: GET
+                  progress:
+                    href: /api/athletes/2/progress
+                    method: GET
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: Not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Plan 99 not found.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+    put:
+      tags:
+      - Plans
+      operationId: updatePlan
+      summary: Update a plan
+      description: Replaces the plan's name and description and bumps `updatedAt`.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Plan id.
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanUpdateRequest'
+            example:
+              name: Push/Pull/Legs
+              description: Now with a leg day.
+      responses:
+        '200':
+          description: The updated plan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Plan'
+              example:
+                id: 1
+                name: Push/Pull/Legs
+                description: Now with a leg day.
+                createdBy: 2
+                athleteId: 2
+                createdAt: '2026-09-02T09:30:00Z'
+                updatedAt: '2026-12-15T09:10:00Z'
+                _links:
+                  self:
+                    href: /api/plans/1
+                    method: GET
+                  update:
+                    href: /api/plans/1
+                    method: PUT
+                  delete:
+                    href: /api/plans/1
+                    method: DELETE
+                  workouts:
+                    href: /api/plans/1/workouts
+                    method: GET
+                  progress:
+                    href: /api/athletes/2/progress
+                    method: GET
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  Name:
+                  - The field Name must be a string with a maximum length of 100.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: Not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Plan 99 not found.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+    delete:
+      tags:
+      - Plans
+      operationId: deletePlan
+      summary: Delete a plan
+      description: Deletes the plan with its workouts, their exercises and logs.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: Plan id.
+        schema:
+          type: integer
+      responses:
+        '204':
+          description: Deleted, no body
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: Not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Plan 99 not found.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+  /api/plans/{planId}/workouts:
+    get:
+      tags:
+      - Workouts
+      operationId: listWorkouts
+      summary: List the workouts of a plan
+      description: 'Ordered by day number, then id. `dayNumber`: 1 = Monday … 7 = Sunday.'
+      parameters:
+      - name: planId
+        in: path
+        required: true
+        description: Id of the workout plan.
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: All workouts of the plan
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Workout'
+              example:
+              - id: 5
+                workoutPlanId: 1
+                name: Push
+                dayNumber: 1
+                _links:
+                  self:
+                    href: /api/plans/1/workouts/5
+                    method: GET
+                  update:
+                    href: /api/plans/1/workouts/5
+                    method: PUT
+                  delete:
+                    href: /api/plans/1/workouts/5
+                    method: DELETE
+                  plan:
+                    href: /api/plans/1
+                    method: GET
+                  exercises:
+                    href: /api/plans/1/workouts/5/exercises
+                    method: GET
+              - id: 6
+                workoutPlanId: 1
+                name: Pull
+                dayNumber: 3
+                _links:
+                  self:
+                    href: /api/plans/1/workouts/6
+                    method: GET
+                  update:
+                    href: /api/plans/1/workouts/6
+                    method: PUT
+                  delete:
+                    href: /api/plans/1/workouts/6
+                    method: DELETE
+                  plan:
+                    href: /api/plans/1
+                    method: GET
+                  exercises:
+                    href: /api/plans/1/workouts/6/exercises
+                    method: GET
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: Not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Plan 99 not found.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+    post:
+      tags:
+      - Workouts
+      operationId: createWorkout
+      summary: Add a workout to a plan
+      description: ''
+      parameters:
+      - name: planId
+        in: path
+        required: true
+        description: Id of the workout plan.
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkoutRequest'
+            example:
+              name: Push
+              dayNumber: 1
+      responses:
+        '201':
+          description: Workout created. The `Location` header points to it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workout'
+              example:
+                id: 5
+                workoutPlanId: 1
+                name: Push
+                dayNumber: 1
+                _links:
+                  self:
+                    href: /api/plans/1/workouts/5
+                    method: GET
+                  update:
+                    href: /api/plans/1/workouts/5
+                    method: PUT
+                  delete:
+                    href: /api/plans/1/workouts/5
+                    method: DELETE
+                  plan:
+                    href: /api/plans/1
+                    method: GET
+                  exercises:
+                    href: /api/plans/1/workouts/5/exercises
+                    method: GET
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  DayNumber:
+                  - The field DayNumber must be between 1 and 7.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: Not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Plan 99 not found.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+  /api/plans/{planId}/workouts/{workoutId}:
+    get:
+      tags:
+      - Workouts
+      operationId: getWorkout
+      summary: Get a workout
+      description: ''
+      parameters:
+      - name: planId
+        in: path
+        required: true
+        description: Id of the workout plan.
+        schema:
+          type: integer
+      - name: workoutId
+        in: path
+        required: true
+        description: Id of the workout inside the plan.
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: The workout
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workout'
+              example:
+                id: 5
+                workoutPlanId: 1
+                name: Push
+                dayNumber: 1
+                _links:
+                  self:
+                    href: /api/plans/1/workouts/5
+                    method: GET
+                  update:
+                    href: /api/plans/1/workouts/5
+                    method: PUT
+                  delete:
+                    href: /api/plans/1/workouts/5
+                    method: DELETE
+                  plan:
+                    href: /api/plans/1
+                    method: GET
+                  exercises:
+                    href: /api/plans/1/workouts/5/exercises
+                    method: GET
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: The plan or the workout does not exist
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Workout 99 not found in plan 1.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+    put:
+      tags:
+      - Workouts
+      operationId: updateWorkout
+      summary: Update a workout
+      description: ''
+      parameters:
+      - name: planId
+        in: path
+        required: true
+        description: Id of the workout plan.
+        schema:
+          type: integer
+      - name: workoutId
+        in: path
+        required: true
+        description: Id of the workout inside the plan.
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkoutRequest'
+            example:
+              name: Push (heavy)
+              dayNumber: 2
+      responses:
+        '200':
+          description: The updated workout
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workout'
+              example:
+                id: 5
+                workoutPlanId: 1
+                name: Push (heavy)
+                dayNumber: 2
+                _links:
+                  self:
+                    href: /api/plans/1/workouts/5
+                    method: GET
+                  update:
+                    href: /api/plans/1/workouts/5
+                    method: PUT
+                  delete:
+                    href: /api/plans/1/workouts/5
+                    method: DELETE
+                  plan:
+                    href: /api/plans/1
+                    method: GET
+                  exercises:
+                    href: /api/plans/1/workouts/5/exercises
+                    method: GET
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  Name:
+                  - The Name field is required.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: The plan or the workout does not exist
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Workout 99 not found in plan 1.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+    delete:
+      tags:
+      - Workouts
+      operationId: deleteWorkout
+      summary: Delete a workout
+      description: Deletes the workout with its exercises and logs.
+      parameters:
+      - name: planId
+        in: path
+        required: true
+        description: Id of the workout plan.
+        schema:
+          type: integer
+      - name: workoutId
+        in: path
+        required: true
+        description: Id of the workout inside the plan.
+        schema:
+          type: integer
+      responses:
+        '204':
+          description: Deleted, no body
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: The plan or the workout does not exist
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Workout 99 not found in plan 1.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+  /api/plans/{planId}/workouts/{workoutId}/exercises:
+    get:
+      tags:
+      - Workout exercises
+      operationId: listWorkoutExercises
+      summary: List the exercises of a workout
+      description: Ordered by `orderIndex`, then id.
+      parameters:
+      - name: planId
+        in: path
+        required: true
+        description: Id of the workout plan.
+        schema:
+          type: integer
+      - name: workoutId
+        in: path
+        required: true
+        description: Id of the workout inside the plan.
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: The workout's exercises
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/WorkoutExercise'
+              example:
+              - id: 11
+                workoutId: 5
+                exerciseId: 3
+                exerciseName: Bench press
+                sets: 3
+                reps: 8
+                weightKg: 60
+                orderIndex: 1
+                _links:
+                  self:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: GET
+                  update:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: PUT
+                  delete:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: DELETE
+                  workout:
+                    href: /api/plans/1/workouts/5
+                    method: GET
+              - id: 12
+                workoutId: 5
+                exerciseId: 4
+                exerciseName: Overhead press
+                sets: 3
+                reps: 8
+                weightKg: 40
+                orderIndex: 2
+                _links:
+                  self:
+                    href: /api/plans/1/workouts/5/exercises/12
+                    method: GET
+                  update:
+                    href: /api/plans/1/workouts/5/exercises/12
+                    method: PUT
+                  delete:
+                    href: /api/plans/1/workouts/5/exercises/12
+                    method: DELETE
+                  workout:
+                    href: /api/plans/1/workouts/5
+                    method: GET
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: The plan or the workout does not exist
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Workout 99 not found in plan 1.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+    post:
+      tags:
+      - Workout exercises
+      operationId: createWorkoutExercise
+      summary: Add an exercise to a workout
+      description: '`reps`, `weightKg` and `orderIndex` are optional targets.'
+      parameters:
+      - name: planId
+        in: path
+        required: true
+        description: Id of the workout plan.
+        schema:
+          type: integer
+      - name: workoutId
+        in: path
+        required: true
+        description: Id of the workout inside the plan.
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkoutExerciseRequest'
+            example:
+              exerciseId: 3
+              sets: 3
+              reps: 8
+              weightKg: 60
+              orderIndex: 1
+      responses:
+        '201':
+          description: Entry created. The `Location` header points to it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkoutExercise'
+              example:
+                id: 11
+                workoutId: 5
+                exerciseId: 3
+                exerciseName: Bench press
+                sets: 3
+                reps: 8
+                weightKg: 60
+                orderIndex: 1
+                _links:
+                  self:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: GET
+                  update:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: PUT
+                  delete:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: DELETE
+                  workout:
+                    href: /api/plans/1/workouts/5
+                    method: GET
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  Sets:
+                  - The field Sets must be between 1 and 20.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: The plan or the workout does not exist
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Workout 99 not found in plan 1.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '422':
+          description: The exerciseId is not in the catalog
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.21
+                title: Unprocessable Entity
+                status: 422
+                detail: Exercise 99 does not exist.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+  /api/plans/{planId}/workouts/{workoutId}/exercises/{id}:
+    get:
+      tags:
+      - Workout exercises
+      operationId: getWorkoutExercise
+      summary: Get one exercise entry
+      description: ''
+      parameters:
+      - name: planId
+        in: path
+        required: true
+        description: Id of the workout plan.
+        schema:
+          type: integer
+      - name: workoutId
+        in: path
+        required: true
+        description: Id of the workout inside the plan.
+        schema:
+          type: integer
+      - name: id
+        in: path
+        required: true
+        description: Id of the exercise entry in the workout.
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: The entry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkoutExercise'
+              example:
+                id: 11
+                workoutId: 5
+                exerciseId: 3
+                exerciseName: Bench press
+                sets: 3
+                reps: 8
+                weightKg: 60
+                orderIndex: 1
+                _links:
+                  self:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: GET
+                  update:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: PUT
+                  delete:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: DELETE
+                  workout:
+                    href: /api/plans/1/workouts/5
+                    method: GET
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: The plan, workout or entry does not exist
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Exercise entry 99 not found in workout 5.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+    put:
+      tags:
+      - Workout exercises
+      operationId: updateWorkoutExercise
+      summary: Update an exercise entry
+      description: Replaces all fields of the entry.
+      parameters:
+      - name: planId
+        in: path
+        required: true
+        description: Id of the workout plan.
+        schema:
+          type: integer
+      - name: workoutId
+        in: path
+        required: true
+        description: Id of the workout inside the plan.
+        schema:
+          type: integer
+      - name: id
+        in: path
+        required: true
+        description: Id of the exercise entry in the workout.
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkoutExerciseRequest'
+            example:
+              exerciseId: 3
+              sets: 4
+              reps: 8
+              weightKg: 62.5
+              orderIndex: 1
+      responses:
+        '200':
+          description: The updated entry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkoutExercise'
+              example:
+                id: 11
+                workoutId: 5
+                exerciseId: 3
+                exerciseName: Bench press
+                sets: 4
+                reps: 8
+                weightKg: 62.5
+                orderIndex: 1
+                _links:
+                  self:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: GET
+                  update:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: PUT
+                  delete:
+                    href: /api/plans/1/workouts/5/exercises/11
+                    method: DELETE
+                  workout:
+                    href: /api/plans/1/workouts/5
+                    method: GET
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  Reps:
+                  - The field Reps must be between 1 and 100.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: The plan, workout or entry does not exist
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Exercise entry 99 not found in workout 5.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '422':
+          description: The exerciseId is not in the catalog
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.21
+                title: Unprocessable Entity
+                status: 422
+                detail: Exercise 99 does not exist.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+    delete:
+      tags:
+      - Workout exercises
+      operationId: deleteWorkoutExercise
+      summary: Remove an exercise from a workout
+      description: ''
+      parameters:
+      - name: planId
+        in: path
+        required: true
+        description: Id of the workout plan.
+        schema:
+          type: integer
+      - name: workoutId
+        in: path
+        required: true
+        description: Id of the workout inside the plan.
+        schema:
+          type: integer
+      - name: id
+        in: path
+        required: true
+        description: Id of the exercise entry in the workout.
+        schema:
+          type: integer
+      responses:
+        '204':
+          description: Removed, no body
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: The plan, workout or entry does not exist
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Exercise entry 99 not found in workout 5.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+  /api/workout-logs:
+    get:
+      tags:
+      - Workout logs
+      operationId: listWorkoutLogs
+      summary: List workout logs
+      description: Newest first. Returns the caller's logs and, for a trainer, those of active athletes.
+      parameters:
+      - name: athleteId
+        in: query
+        required: false
+        description: Only logs of this athlete.
+        schema:
+          type: integer
+      - name: workoutId
+        in: query
+        required: false
+        description: Only logs of this workout.
+        schema:
+          type: integer
+      - name: page
+        in: query
+        required: false
+        description: Page number, starting at 1.
+        schema:
+          type: integer
+          default: 1
+          minimum: 1
+      - name: pageSize
+        in: query
+        required: false
+        description: Items per page (clamped to 1–100).
+        schema:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+      responses:
+        '200':
+          description: A page of logs
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedWorkoutLogs'
+              example:
+                items:
+                - id: 9
+                  userId: 2
+                  workoutId: 5
+                  loggedAt: '2026-12-15T18:20:00Z'
+                  notes: Felt strong.
+                  sets:
+                  - exerciseId: 3
+                    setNumber: 1
+                    weightKg: 60
+                    reps: 8
+                  - exerciseId: 3
+                    setNumber: 2
+                    weightKg: 62.5
+                    reps: 6
+                page: 1
+                pageSize: 20
+                totalCount: 1
+                totalPages: 1
+                _links:
+                  self:
+                    href: /api/workout-logs?page=1&workoutId=5
+                    method: GET
+                  first:
+                    href: /api/workout-logs?page=1&workoutId=5
+                    method: GET
+                  last:
+                    href: /api/workout-logs?page=1&workoutId=5
+                    method: GET
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+    post:
+      tags:
+      - Workout logs
+      operationId: createWorkoutLog
+      summary: Log a completed workout (athlete only)
+      description: Records weight and reps per set. Every `exerciseId` must be part of the workout and each (`exerciseId`, `setNumber`) pair may
+        appear once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkoutLogCreateRequest'
+            example:
+              workoutId: 5
+              notes: Felt strong.
+              sets:
+              - exerciseId: 3
+                setNumber: 1
+                weightKg: 60
+                reps: 8
+              - exerciseId: 3
+                setNumber: 2
+                weightKg: 62.5
+                reps: 6
+      responses:
+        '201':
+          description: Log created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkoutLog'
+              example:
+                id: 9
+                userId: 2
+                workoutId: 5
+                loggedAt: '2026-12-15T18:20:00Z'
+                notes: Felt strong.
+                sets:
+                - exerciseId: 3
+                  setNumber: 1
+                  weightKg: 60
+                  reps: 8
+                - exerciseId: 3
+                  setNumber: 2
+                  weightKg: 62.5
+                  reps: 6
+        '400':
+          description: 'Validation failed: the body is missing or a field is invalid'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ValidationProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.1
+                title: One or more validation errors occurred.
+                status: 400
+                errors:
+                  Sets:
+                  - The field Sets must be a string or array type with a minimum length of '1'.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller is not an athlete (empty body), or the workout is in someone else's plan
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: Workout 5 is not in one of your plans.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '422':
+          description: Unknown workout, an exercise not in the workout, or a duplicated set number
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.21
+                title: Unprocessable Entity
+                status: 422
+                detail: Every logged exercise must be part of the workout.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+  /api/athletes/{athleteId}/progress:
+    get:
+      tags:
+      - Progress
+      operationId: getProgress
+      summary: Get an athlete's progress
+      description: One series per exercise with a point per logged session (heaviest set and total volume). Open to the athlete and their active
+        trainers.
+      parameters:
+      - name: athleteId
+        in: path
+        required: true
+        description: Athlete's user id.
+        schema:
+          type: integer
+      - name: exerciseId
+        in: query
+        required: false
+        description: Only this exercise.
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Progress per exercise
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ExerciseProgress'
+              example:
+              - exerciseId: 3
+                exerciseName: Bench press
+                points:
+                - date: '2026-12-01T18:00:00Z'
+                  maxWeightKg: 57.5
+                  volumeKg: 1380
+                - date: '2026-12-15T18:20:00Z'
+                  maxWeightKg: 62.5
+                  volumeKg: 855
+        '401':
+          description: Missing, invalid or expired access token (or the session was logged out)
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.2
+                title: Unauthorized
+                status: 401
+        '403':
+          description: The caller may not access this athlete's data
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.4
+                title: Forbidden
+                status: 403
+                detail: You do not have access to this resource.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+        '404':
+          description: Not found
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://tools.ietf.org/html/rfc9110#section-15.5.5
+                title: Not Found
+                status: 404
+                detail: Athlete 99 not found.
+                traceId: 00-8f3a1c2b4d5e6f708192a3b4c5d6e7f8-1a2b3c4d5e6f7081-00
+components:
+  securitySchemes:
+    Bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    UserRole:
+      type: string
+      enum:
+      - trainer
+      - athlete
+    BiologicalSex:
+      type: string
+      enum:
+      - male
+      - female
+      - other
+    ActivityLevel:
+      type: string
+      enum:
+      - sedentary
+      - lightly_active
+      - moderately_active
+      - very_active
+      - extremely_active
+    InvitationStatus:
+      type: string
+      enum:
+      - pending
+      - active
+      - declined
+      - ended
+    Link:
+      type: object
+      properties:
+        href:
+          type: string
+        method:
+          type: string
+      required:
+      - href
+      - method
+    ProblemDetails:
+      type: object
+      description: RFC 7807 error body (`application/problem+json`).
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        traceId:
+          type: string
+    ValidationProblemDetails:
+      type: object
+      description: RFC 7807 body of a 400 validation error. `errors` maps each invalid field to its messages.
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items:
+              type: string
+        traceId:
+          type: string
+    RegisterRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+        password:
+          type: string
+          minLength: 6
+          format: password
+        fullName:
+          type: string
+          maxLength: 100
+        role:
+          $ref: '#/components/schemas/UserRole'
+          default: athlete
+        dateOfBirth:
+          type: string
+          format: date
+          nullable: true
+          description: Cannot be in the future.
+        sex:
+          allOf:
+          - $ref: '#/components/schemas/BiologicalSex'
+          nullable: true
+        heightCm:
+          type: number
+          minimum: 50
+          maximum: 250
+          nullable: true
+        activityLevel:
+          allOf:
+          - $ref: '#/components/schemas/ActivityLevel'
+          nullable: true
+      required:
+      - email
+      - password
+      - fullName
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+          format: password
+      required:
+      - email
+      - password
+    RefreshRequest:
+      type: object
+      properties:
+        refreshToken:
+          type: string
+      required:
+      - refreshToken
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        email:
+          type: string
+        fullName:
+          type: string
+        role:
+          $ref: '#/components/schemas/UserRole'
+        dateOfBirth:
+          type: string
+          format: date
+          nullable: true
+        sex:
+          allOf:
+          - $ref: '#/components/schemas/BiologicalSex'
+          nullable: true
+        heightCm:
+          type: number
+          nullable: true
+        activityLevel:
+          allOf:
+          - $ref: '#/components/schemas/ActivityLevel'
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+    AuthResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+          description: 'JWT for `Authorization: Bearer`. Claims: sub, role, sid. Valid 15 minutes.'
+        refreshToken:
+          type: string
+          description: Single-use, valid 7 days.
+        user:
+          $ref: '#/components/schemas/User'
+    InvitationCreateRequest:
+      type: object
+      properties:
+        trainerEmail:
+          type: string
+          format: email
+      required:
+      - trainerEmail
+    Invitation:
+      type: object
+      properties:
+        id:
+          type: integer
+        trainerId:
+          type: integer
+        trainerName:
+          type: string
+        athleteId:
+          type: integer
+        athleteName:
+          type: string
+        status:
+          $ref: '#/components/schemas/InvitationStatus'
+        invitedAt:
+          type: string
+          format: date-time
+        respondedAt:
+          type: string
+          format: date-time
+          nullable: true
+        _links:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/Link'
+          description: Hypermedia links (HATEOAS), keyed by relation name.
+    Exercise:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+    PlanCreateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 1000
+          nullable: true
+        athleteId:
+          type: integer
+          minimum: 1
+      required:
+      - name
+      - athleteId
+    PlanUpdateRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        description:
+          type: string
+          maxLength: 1000
+          nullable: true
+      required:
+      - name
+    Plan:
+      type: object
+      properties:
+        id:
+          type: integer
+        name:
+          type: string
+        description:
+          type: string
+          nullable: true
+        createdBy:
+          type: integer
+        athleteId:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        _links:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/Link'
+          description: Hypermedia links (HATEOAS), keyed by relation name.
+    WorkoutRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        dayNumber:
+          type: integer
+          minimum: 1
+          maximum: 7
+          description: 1 = Monday … 7 = Sunday.
+      required:
+      - name
+      - dayNumber
+    Workout:
+      type: object
+      properties:
+        id:
+          type: integer
+        workoutPlanId:
+          type: integer
+        name:
+          type: string
+        dayNumber:
+          type: integer
+        _links:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/Link'
+          description: Hypermedia links (HATEOAS), keyed by relation name.
+    WorkoutExerciseRequest:
+      type: object
+      properties:
+        exerciseId:
+          type: integer
+          minimum: 1
+        sets:
+          type: integer
+          minimum: 1
+          maximum: 20
+        reps:
+          type: integer
+          minimum: 1
+          maximum: 100
+          nullable: true
+        weightKg:
+          type: number
+          minimum: 0
+          maximum: 1000
+          nullable: true
+        orderIndex:
+          type: integer
+          minimum: 0
+          maximum: 100
+          nullable: true
+      required:
+      - exerciseId
+      - sets
+    WorkoutExercise:
+      type: object
+      properties:
+        id:
+          type: integer
+        workoutId:
+          type: integer
+        exerciseId:
+          type: integer
+        exerciseName:
+          type: string
+        sets:
+          type: integer
+        reps:
+          type: integer
+          nullable: true
+        weightKg:
+          type: number
+          nullable: true
+        orderIndex:
+          type: integer
+          nullable: true
+        _links:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/Link'
+          description: Hypermedia links (HATEOAS), keyed by relation name.
+    LogSetRequest:
+      type: object
+      properties:
+        exerciseId:
+          type: integer
+          minimum: 1
+        setNumber:
+          type: integer
+          minimum: 1
+          maximum: 50
+        weightKg:
+          type: number
+          minimum: 0
+          maximum: 1000
+        reps:
+          type: integer
+          minimum: 1
+          maximum: 200
+      required:
+      - exerciseId
+      - setNumber
+      - weightKg
+      - reps
+    WorkoutLogCreateRequest:
+      type: object
+      properties:
+        workoutId:
+          type: integer
+          minimum: 1
+        notes:
+          type: string
+          maxLength: 1000
+          nullable: true
+        sets:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/LogSetRequest'
+      required:
+      - workoutId
+      - sets
+    LogSet:
+      type: object
+      properties:
+        exerciseId:
+          type: integer
+        setNumber:
+          type: integer
+        weightKg:
+          type: number
+        reps:
+          type: integer
+    WorkoutLog:
+      type: object
+      properties:
+        id:
+          type: integer
+        userId:
+          type: integer
+        workoutId:
+          type: integer
+        loggedAt:
+          type: string
+          format: date-time
+        notes:
+          type: string
+          nullable: true
+        sets:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogSet'
+    ProgressPoint:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date-time
+        maxWeightKg:
+          type: number
+        volumeKg:
+          type: number
+          description: Sum of weight × reps over the session's sets.
+    ExerciseProgress:
+      type: object
+      properties:
+        exerciseId:
+          type: integer
+        exerciseName:
+          type: string
+        points:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProgressPoint'
+    PagedPlans:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Plan'
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        totalCount:
+          type: integer
+        totalPages:
+          type: integer
+        _links:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/Link'
+          description: Hypermedia links (HATEOAS), keyed by relation name.
+    PagedInvitations:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Invitation'
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        totalCount:
+          type: integer
+        totalPages:
+          type: integer
+        _links:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/Link'
+          description: Hypermedia links (HATEOAS), keyed by relation name.
+    PagedWorkoutLogs:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/WorkoutLog'
+        page:
+          type: integer
+        pageSize:
+          type: integer
+        totalCount:
+          type: integer
+        totalPages:
+          type: integer
+        _links:
+          type: object
+          additionalProperties:
+            $ref: '#/components/schemas/Link'
+          description: Hypermedia links (HATEOAS), keyed by relation name.
